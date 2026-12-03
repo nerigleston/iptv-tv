@@ -554,7 +554,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return m3u.channels.count { it.kind == Kind.LIVE }
     }
 
-    private fun applyLive(list: List<Channel>) {
+    private fun applyLive(all: List<Channel>) {
+        // Canais bloqueados (nomes guardados em Store.blocked) somem da lista, da busca e da troca de canal.
+        val blocked = store.blocked
+        val list = if (blocked.isEmpty()) all else all.filter { it.name.trim().lowercase() !in blocked }
         channels = list
         byGroup = list.groupBy { it.group }
         groups = byGroup.keys.toList()

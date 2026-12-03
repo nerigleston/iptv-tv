@@ -27,6 +27,11 @@ class Store(private val context: Context) {
         get() = prefs.getStringSet("favorites", null)?.toSet() ?: emptySet()
         set(value) = prefs.edit { putStringSet("favorites", value) }
 
+    // Nomes de canais bloqueados (minúsculas), um por linha na preferência "blocked_channels".
+    val blocked: Set<String>
+        get() = prefs.getString("blocked_channels", null).orEmpty().lines()
+            .map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+
     var lastPlaylistId: String?
         get() = prefs.getString("last_playlist", null)
         set(value) = prefs.edit { putString("last_playlist", value) }
