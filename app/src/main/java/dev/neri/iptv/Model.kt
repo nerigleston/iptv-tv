@@ -29,7 +29,10 @@ data class VodItem(
     val year: String? = null,
     val plot: String? = null,
     val genre: String? = null,
-)
+) {
+    // Nome sem acento e sem pontuação, calculado uma vez só (a busca compara com ele).
+    val searchKey: String by lazy(LazyThreadSafetyMode.PUBLICATION) { normalize(name) }
+}
 
 data class Episode(
     val id: String,
@@ -42,6 +45,17 @@ data class Episode(
 )
 
 data class SeriesInfo(val seasons: List<Int>, val episodes: Map<Int, List<Episode>>)
+
+// Detalhes de um filme Xtream (get_vod_info). Tudo opcional: cada painel preenche o que tem.
+data class MovieInfo(
+    val plot: String?,
+    val genre: String?,
+    val year: String?,
+    val duration: String?,
+    val director: String?,
+    val cast: String?,
+    val backdrop: String?,
+)
 
 // O que está tocando no player de filmes/séries; a fila permite ir ao próximo episódio.
 // startMs vale só para o primeiro item aberto (continuar de onde parou).
@@ -81,10 +95,14 @@ data class Programme(
     val description: String?,
 )
 
-private val MARKS = Regex("\\p{Mn}+")
-
 // Usado na busca e para casar canais da lista com os do EPG.
-fun normalize(text: String): String =
-    MARKS.replace(Normalizer.normalize(text, Normalizer.Form.NFD), "")
-        .lowercase()
-        .filter { it.isLetterOrDigit() }
+// Uma passada só, sem regex: com 16 mil títulos a versão com regex levava ~10 s na TV.
+fun normalize(text: String): String {
+    val src = if (text.all { it.code < 128 }) text else Normalizer.normalize(text, Normalizer.Form.NFD)
+    val out = StringBuilder(src.length)
+    for (c in src) {
+        if (c.code >= 128 && Character.getType(c) == Character.NON_SPACING_MARK.toInt()) continue
+        if (c.isLetterOrDigit()) out.append(c.lowercaseChar())
+    }
+    return out.toString()
+}
