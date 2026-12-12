@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -115,6 +116,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var seriesInfo by mutableStateOf<SeriesInfo?>(null)
         private set
+    var openMovie by mutableStateOf<VodItem?>(null)
+        private set
+    var movieInfo by mutableStateOf<MovieInfo?>(null)
+        private set
     var season by mutableStateOf(1)
     var vodPlayback by mutableStateOf<VodPlayback?>(null)
         private set
@@ -201,6 +206,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         vodQuery = ""
         vodFocusId = null
         openSeries = null
+        openMovie = null
         focusPlaying = true
         val xt = xtream ?: return
         when {
@@ -208,12 +214,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val (cats, items) = xt.movies(force = false)
                 movieCategories = cats
                 movies = items
+                warmSearch(items)
                 moviesLoaded = true
             }
             s == Section.SERIES && !seriesLoaded -> loadVod(Section.SERIES) {
                 val (cats, items) = xt.series(force = false)
                 seriesCategories = cats
                 seriesList = items
+                warmSearch(items)
                 seriesLoaded = true
             }
         }
@@ -228,11 +236,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun vodCategoriesFor(s: Section) = if (s == Section.MOVIES) movieCategories else seriesCategories
 
-    fun vodItems(): List<VodItem> {
-        val q = normalize(vodQuery)
-        val base = if (section == Section.MOVIES) movies else seriesList
-        val inCategory = vodCategory?.let { id -> base.filter { it.categoryId == id } } ?: base
-        return if (q.isEmpty()) inCategory else inCategory.filter { normalize(it.name).contains(q) }
+    // Não lê estado do Compose: pode rodar fora da thread da tela.
+    fun filterVod(base: List<VodItem>, category: String?, query: String): List<VodItem> {
+        val q = normalize(query)
+        val inCategory = category?.let { id -> base.filter { it.categoryId == id } } ?: base
+        return if (q.isEmpty()) inCategory else inCategory.filter { it.searchKey.contains(q) }
     }
 
     fun vodCounts(): Map<String, Int> =
@@ -241,11 +249,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun openVod(item: VodItem) {
         vodFocusId = item.id
         val url = item.url
+        val xt = xtream
         if (url != null) {
-            startPlayback(listOf(Playable(item.name, item.year ?: item.genre, url, item.poster)), 0)
+            // Filme Xtream: abre os detalhes (sinopse, gênero, duração). Na M3U comum não há o que buscar.
+            if (xt != null) openMovieDetail(xt, item) else playMovie(item)
             return
         }
-        val xt = xtream ?: return
+        if (xt == null) return
         openSeries = item
         seriesInfo = null
         focusPlaying = true
@@ -264,6 +274,32 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 vodLoading = false
             }
         }
+    }
+
+    private fun openMovieDetail(xt: Xtream, item: VodItem) {
+        openMovie = item
+        movieInfo = null
+        focusPlaying = true
+        vodJob?.cancel()
+        vodJob = viewModelScope.launch {
+            vodLoading = true
+            try {
+                movieInfo = xt.movieInfo(item.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Sem detalhes o filme ainda toca: a tela mostra só capa e título.
+                movieInfo = MovieInfo(null, null, null, null, null, null, null)
+            } finally {
+                vodLoading = false
+            }
+        }
+    }
+
+    fun playMovie(item: VodItem) {
+        val url = item.url ?: return
+        val info = movieInfo?.takeIf { openMovie?.id == item.id }
+        startPlayback(listOf(Playable(item.name, item.year ?: info?.year ?: item.genre ?: info?.genre, url, item.poster)), 0)
     }
 
     fun playEpisode(episodes: List<Episode>, index: Int) {
@@ -516,6 +552,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 openSeries = null
                 focusPlaying = true
             }
+            openMovie != null -> {
+                openMovie = null
+                movieInfo = null
+                focusPlaying = true
+            }
             section != Section.LIVE && vodQuery.isNotEmpty() -> vodQuery = ""
             section != Section.LIVE && vodCategory != null -> {
                 vodFocusId = null
@@ -585,6 +626,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         seriesLoaded = false
         openSeries = null
         seriesInfo = null
+        openMovie = null
+        movieInfo = null
         shortEpg = emptyMap()
     }
 
@@ -604,6 +647,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 progress = null
             }
         }
+    }
+
+    // Calcula o nome normalizado de cada título antes de chegar à tela de busca.
+    // Roda em paralelo depois que a lista aparece: não atrasa a tela.
+    private fun warmSearch(items: List<VodItem>) {
+        viewModelScope.launch(Dispatchers.Default) { items.forEach { it.searchKey } }
     }
 
     private fun enterHub() {

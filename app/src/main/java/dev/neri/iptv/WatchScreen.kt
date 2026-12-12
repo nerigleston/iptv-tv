@@ -86,6 +86,7 @@ fun WatchScreen(vm: MainViewModel) {
         vod != null -> VodPlayerScreen(vm, vod)
         vm.section == Section.LIVE -> LiveSection(vm)
         vm.openSeries != null -> SeriesDetail(vm)
+        vm.openMovie != null -> MovieDetail(vm)
         else -> VodBrowser(vm)
     }
 }

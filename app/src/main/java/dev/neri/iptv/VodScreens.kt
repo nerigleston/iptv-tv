@@ -53,6 +53,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -71,7 +72,9 @@ import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 // "Filmes | Lançamentos 2025" -> "Lançamentos 2025"
 private fun shortCategory(name: String) = if ('|' in name) name.substringAfter('|').trim() else name
@@ -91,6 +94,16 @@ fun VodBrowser(vm: MainViewModel) {
         else -> vm.section.label
     }
 
+    // Filtra fora da thread da tela e espera a pessoa parar de digitar.
+    var results by remember(vm.section, all) { mutableStateOf<List<VodItem>?>(null) }
+    val query = vm.vodQuery
+    val categoryId = vm.vodCategory
+    LaunchedEffect(all, categoryId, query) {
+        if (query.isBlank() && categoryId == null) return@LaunchedEffect
+        if (query.isNotBlank()) delay(200)
+        results = withContext(Dispatchers.Default) { vm.filterVod(all, categoryId, query) }
+    }
+
     var drawer by remember { mutableStateOf(false) }
     // Fechar a gaveta devolve o foco aos títulos.
     BackHandler(enabled = drawer) {
@@ -107,7 +120,7 @@ fun VodBrowser(vm: MainViewModel) {
             Column(Modifier.weight(1f)) {
                 Text(title, style = T.Title.copy(fontSize = 26.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (searching || category != null) {
-                    val count = vm.vodItems().size
+                    val count = results?.size ?: 0
                     Text(if (count == 1) "1 título · Voltar para sair" else "$count títulos · ← categorias · Voltar sai", style = T.Subtitle)
                 }
             }
@@ -115,12 +128,24 @@ fun VodBrowser(vm: MainViewModel) {
             Spacer(Modifier.width(16.dp))
             TvTextField(vm.vodQuery, { vm.vodQuery = it }, placeholder = "Buscar $noun", imeAction = ImeAction.Search, modifier = Modifier.width(320.dp))
         }
+        // ← sem nada mais à esquerda (primeiro título da fileira ou da grade) abre a gaveta de categorias,
+        // como os grupos na TV ao vivo. Fica só na área dos títulos: o campo de busca não é afetado.
+        val focusManager = LocalFocusManager.current
+        Box(
+            Modifier.fillMaxSize().onPreviewKeyEvent { e ->
+                if (drawer || e.type != KeyEventType.KeyDown || e.key != Key.DirectionLeft) return@onPreviewKeyEvent false
+                if (!focusManager.moveFocus(FocusDirection.Left)) drawer = true
+                true
+            },
+        ) {
         when {
             vm.vodLoading && all.isEmpty() ->
                 Text("Carregando $noun…", style = T.Subtitle.copy(fontSize = 16.sp), modifier = Modifier.padding(48.dp))
             searching || category != null -> {
-                val items = remember(vm.section, vm.vodCategory, vm.vodQuery, all) { vm.vodItems() }
-                if (items.isEmpty()) {
+                val items = results
+                if (items == null) {
+                    Text("Buscando…", style = T.Subtitle, modifier = Modifier.padding(48.dp))
+                } else if (items.isEmpty()) {
                     Text("Nada encontrado.", style = T.Subtitle, modifier = Modifier.padding(48.dp))
                 } else {
                     Box(Modifier.padding(horizontal = 44.dp)) { PosterGrid(vm, items) }
@@ -129,18 +154,7 @@ fun VodBrowser(vm: MainViewModel) {
             all.isEmpty() -> Text("Nada por aqui.", style = T.Subtitle, modifier = Modifier.padding(48.dp))
             else -> VodRows(vm, categories, all)
         }
-    }
-    // Borda invisível à esquerda: ← no primeiro título chega nela e abre a gaveta de categorias,
-    // do mesmo jeito que os grupos na TV ao vivo.
-    if (!drawer) {
-        Box(
-            Modifier
-                .align(Alignment.CenterStart)
-                .width(2.dp)
-                .fillMaxHeight()
-                .onFocusChanged { if (it.isFocused) drawer = true }
-                .focusable(),
-        )
+        }
     }
     if (drawer) {
         CategoryDrawer(vm, categories, all.size, Modifier.align(Alignment.CenterStart)) { drawer = false }
@@ -443,6 +457,88 @@ private fun EpisodeList(vm: MainViewModel, episodes: List<Episode>) {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+// ---------- Detalhe do filme ----------
+
+// "01:43:00" -> "1h43". Outros formatos passam como vieram.
+private fun shortDuration(raw: String): String {
+    val parts = raw.split(':').mapNotNull { it.trim().toIntOrNull() }
+    if (parts.size < 2) return raw
+    val (h, m) = if (parts.size == 3) parts[0] to parts[1] else parts[0] / 60 to parts[0] % 60
+    return if (h > 0) "${h}h%02d".format(m) else "$m min"
+}
+
+@Composable
+fun MovieDetail(vm: MainViewModel) {
+    val movie = vm.openMovie ?: return
+    val info = vm.movieInfo
+    val recent = vm.recents.firstOrNull { it.item.url == movie.url }
+
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(movie.id) {
+        repeat(30) {
+            withFrameNanos { }
+            if (runCatching { focus.requestFocus() }.isSuccess) {
+                vm.focusPlaying = false
+                return@LaunchedEffect
+            }
+        }
+    }
+
+    Box(Modifier.fillMaxSize().background(C.Shell)) {
+        info?.backdrop?.let {
+            AsyncImage(model = it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().alpha(0.35f))
+        }
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.horizontalGradient(listOf(C.Shell, C.Shell.copy(alpha = 0.85f), Color.Transparent)),
+            ),
+        )
+        Row(Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 36.dp)) {
+            Box(Modifier.width(240.dp).aspectRatio(2f / 3f).background(C.Widget, RoundedCornerShape(8.dp))) {
+                AsyncImage(model = movie.poster, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            }
+            Spacer(Modifier.width(36.dp))
+            Column(Modifier.weight(1f).padding(end = 120.dp)) {
+                Text(movie.name, style = T.Title.copy(fontSize = 30.sp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                val meta = listOfNotNull(
+                    info?.year ?: movie.year,
+                    info?.genre ?: movie.genre,
+                    info?.duration?.let(::shortDuration),
+                    movie.rating?.let { "★ $it" },
+                ).joinToString("  ·  ")
+                if (meta.isNotEmpty()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(meta, style = T.Subtitle.copy(fontSize = 15.sp))
+                }
+                Spacer(Modifier.height(16.dp))
+                when {
+                    info == null -> Text("Carregando sinopse…", style = T.Subtitle)
+                    info.plot != null -> Text(info.plot, style = T.Row.copy(fontSize = 16.sp, lineHeight = 24.sp), maxLines = 7, overflow = TextOverflow.Ellipsis)
+                    else -> Text("Sem sinopse para este filme.", style = T.Subtitle)
+                }
+                info?.director?.let {
+                    Spacer(Modifier.height(12.dp))
+                    Text("Direção: $it", style = T.Meta.copy(fontSize = 13.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                info?.cast?.let {
+                    Spacer(Modifier.height(4.dp))
+                    Text("Elenco: $it", style = T.Meta.copy(fontSize = 13.sp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+                Spacer(Modifier.height(24.dp))
+                Pill(
+                    onClick = { vm.playMovie(movie) },
+                    horizontalPadding = 22.dp,
+                    modifier = Modifier.focusRequester(focus),
+                ) {
+                    Text(if (recent != null) "▶  Continuar" else "▶  Assistir")
+                }
+                Spacer(Modifier.height(10.dp))
+                Text("Voltar fecha", style = T.Meta.copy(fontSize = 12.sp, color = C.Muted))
             }
         }
     }
