@@ -140,6 +140,30 @@ class Xtream(
         SeriesInfo(seasons, sorted, details)
     }
 
+    // A lista de filmes (get_vod_streams) não traz sinopse: ela vem por filme, ao abrir.
+    suspend fun movieInfo(vodId: String): MovieInfo = withContext(Dispatchers.IO) {
+        val json = openUrl("$api&action=get_vod_info&vod_id=$vodId", userAgent).use { it.readBytes().decodeToString() }
+        // Sem informação, alguns painéis devolvem "info": [] em vez de objeto.
+        val info = JSONObject(json).optJSONObject("info") ?: JSONObject()
+        fun text(vararg keys: String) = keys.firstNotNullOfOrNull { k ->
+            info.optString(k).trim().takeIf { it.isNotEmpty() && it != "null" }
+        }
+        val backdrop = when (val b = info.opt("backdrop_path")) {
+            is JSONArray -> b.optString(0)
+            is String -> b
+            else -> null
+        }?.trim()?.takeIf { it.startsWith("http") }
+        MovieInfo(
+            plot = text("plot", "description"),
+            genre = text("genre"),
+            year = text("releasedate", "release_date")?.take(4),
+            duration = text("duration"),
+            director = text("director"),
+            cast = text("cast", "actors"),
+            backdrop = backdrop,
+        )
+    }
+
     // EPG curto de um canal. Alguns painéis devolvem o JSON inteiro dentro de uma string base64.
     suspend fun shortEpg(streamId: String): List<Programme> = withContext(Dispatchers.IO) {
         val text = openUrl("$api&action=get_short_epg&stream_id=$streamId&limit=30", userAgent)

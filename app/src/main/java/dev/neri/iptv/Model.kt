@@ -124,10 +124,25 @@ data class Programme(
     val description: String?,
 )
 
-private val MARKS = Regex("\\p{Mn}+")
+// Detalhes de um filme Xtream (get_vod_info). Tudo opcional: cada painel preenche o que tem.
+data class MovieInfo(
+    val plot: String?,
+    val genre: String?,
+    val year: String?,
+    val duration: String?,
+    val director: String?,
+    val cast: String?,
+    val backdrop: String?,
+)
 
 // Usado na busca e para casar canais da lista com os do EPG.
-fun normalize(text: String): String =
-    MARKS.replace(Normalizer.normalize(text, Normalizer.Form.NFD), "")
-        .lowercase()
-        .filter { it.isLetterOrDigit() }
+// Uma passada só, sem regex: com 16 mil títulos a versão com regex levava ~10 s na TV.
+fun normalize(text: String): String {
+    val src = if (text.all { it.code < 128 }) text else Normalizer.normalize(text, Normalizer.Form.NFD)
+    val out = StringBuilder(src.length)
+    for (c in src) {
+        if (c.code >= 128 && Character.getType(c) == Character.NON_SPACING_MARK.toInt()) continue
+        if (c.isLetterOrDigit()) out.append(c.lowercaseChar())
+    }
+    return out.toString()
+}
