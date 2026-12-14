@@ -29,6 +29,49 @@ data class VodItem(
     val year: String? = null,
     val plot: String? = null,
     val genre: String? = null,
+    // Xtream: data em que entrou no servidor (added / last_modified), em segundos.
+    val added: Long = 0,
+    val backdrop: String? = null,
+    val duration: String? = null,
+    val isSeries: Boolean = false,
+    // Posição no servidor (campo num do Xtream): ordem do ranking nas categorias "Top 20 semanal".
+    val num: Int = 0,
+) {
+    // Chave única entre filmes e séries (Minha lista, cache de detalhes, foco).
+    val key get() = (if (isSeries) "s:" else "m:") + id
+}
+
+// Dados extras de get_vod_info / get_series_info, buscados sob demanda para o hero e os detalhes.
+data class VodDetails(
+    val plot: String? = null,
+    val backdrop: String? = null,
+    val duration: String? = null,
+    val year: String? = null,
+    val rating: String? = null,
+    val genre: String? = null,
+    val cast: String? = null,
+    val director: String? = null,
+    val seasons: Int = 0,
+)
+
+// Perfil: cada um tem a própria Minha lista, favoritos e "Continuar assistindo".
+data class Profile(val id: String, val name: String, val emoji: String, val color: Int, val kids: Boolean = false)
+
+// Perfil infantil: só categorias e grupos com nome de conteúdo infantil.
+val KIDS_CATEGORY = Regex("infantil|kids|desenho|anima|crian|disney|cartoon|nick|discovery kids|gloob", RegexOption.IGNORE_CASE)
+
+const val MAX_PROFILES = 4
+
+// Jogo achado no EPG de canais de esporte; um card junta o mesmo jogo em vários canais.
+data class Match(
+    val title: String,
+    val home: String,
+    val away: String,
+    val league: String?,
+    val start: Long,
+    val stop: Long,
+    val channel: Channel,
+    val others: List<Channel>,
 )
 
 data class Episode(
@@ -41,7 +84,7 @@ data class Episode(
     val duration: String?,
 )
 
-data class SeriesInfo(val seasons: List<Int>, val episodes: Map<Int, List<Episode>>)
+data class SeriesInfo(val seasons: List<Int>, val episodes: Map<Int, List<Episode>>, val details: VodDetails? = null)
 
 // O que está tocando no player de filmes/séries; a fila permite ir ao próximo episódio.
 // startMs vale só para o primeiro item aberto (continuar de onde parou).

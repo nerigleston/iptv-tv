@@ -8,6 +8,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
@@ -39,11 +40,27 @@ fun App(vm: MainViewModel) {
     MaterialTheme(colorScheme = TvColors) {
         Surface(Modifier.fillMaxSize()) {
             BackHandler(enabled = vm.canGoBack) { vm.back() }
+            // Guarda a rolagem das abas e dos detalhes enquanto o player está aberto.
+            val holder = rememberSaveableStateHolder()
             when (val screen = vm.screen) {
-                Screen.Hub -> HubScreen(vm)
+                Screen.Profiles -> ProfilesScreen(vm)
                 Screen.Settings -> SettingsScreen(vm)
                 is Screen.Form -> FormScreen(vm, screen.editing)
-                Screen.Watch -> WatchScreen(vm)
+                Screen.Main -> {
+                    val prompt = vm.resumePrompt
+                    val vod = vm.vodPlayback
+                    val details = vm.details
+                    val category = vm.categoryView
+                    when {
+                        prompt != null -> ResumeScreen(vm, prompt)
+                        vod != null -> VodPlayerScreen(vm, vod)
+                        vm.fullscreen -> LivePlayerScreen(vm)
+                        details != null -> DetailsScreen(vm, details, holder)
+                        category != null -> CategoryScreen(vm, category, holder)
+                        vm.picker != null -> PickerScreen(vm, vm.picker!!)
+                        else -> MainShell(vm, holder)
+                    }
+                }
             }
         }
     }

@@ -72,6 +72,8 @@ class Xtream(
                 poster = o["stream_icon"]?.ifBlank { null },
                 categoryId = o["category_id"].orEmpty(),
                 rating = formatRating(o["rating"]),
+                added = o["added"]?.toLongOrNull() ?: 0,
+                num = o["num"]?.toIntOrNull() ?: 0,
                 url = "${account.base}/movie/$user/$pass/$id.${o["container_extension"] ?: "mp4"}",
             )
         }
@@ -90,8 +92,19 @@ class Xtream(
                 year = o["releaseDate"]?.take(4)?.ifBlank { null },
                 plot = o["plot"]?.ifBlank { null },
                 genre = o["genre"]?.ifBlank { null },
+                added = o["last_modified"]?.toLongOrNull() ?: 0,
+                backdrop = o["backdrop_path"]?.ifBlank { null },
+                isSeries = true,
+                num = o["num"]?.toIntOrNull() ?: 0,
             )
         }
+    }
+
+    // Sinopse, backdrop, duração etc. de um filme (get_vod_info).
+    suspend fun vodInfo(vodId: String): VodDetails = withContext(Dispatchers.IO) {
+        val json = openUrl("$api&action=get_vod_info&vod_id=$vodId", userAgent).use { it.readBytes().decodeToString() }
+        val info = JSONObject(json).optJSONObject("info") ?: JSONObject()
+        info.toDetails()
     }
 
     suspend fun seriesInfo(seriesId: String): SeriesInfo = withContext(Dispatchers.IO) {
@@ -122,7 +135,9 @@ class Xtream(
             is JSONArray -> for (i in 0 until raw.length()) raw.optJSONArray(i)?.let(::add)
         }
         val sorted = episodes.mapValues { (_, list) -> list.sortedBy { it.number } }
-        SeriesInfo(sorted.keys.sorted(), sorted)
+        val seasons = sorted.keys.sorted()
+        val details = root.optJSONObject("info")?.toDetails()?.copy(seasons = seasons.count { it > 0 }.coerceAtLeast(if (seasons.isEmpty()) 0 else 1))
+        SeriesInfo(seasons, sorted, details)
     }
 
     // EPG curto de um canal. Alguns painéis devolvem o JSON inteiro dentro de uma string base64.
@@ -172,6 +187,48 @@ class Xtream(
     private fun categories(action: String, force: Boolean) = categoryList(action, force).associate { it.id to it.name }
 }
 
+private fun JSONObject.text(vararg keys: String): String? {
+    for (k in keys) {
+        val v = opt(k)
+        val s = when (v) {
+            is String -> v
+            is Number -> v.toString()
+            is JSONArray -> (0 until v.length()).asSequence().map { v.optString(it) }.firstOrNull { it.isNotBlank() }
+            else -> null
+        }?.trim()
+        if (!s.isNullOrEmpty() && s != "null") return s
+    }
+    return null
+}
+
+private fun JSONObject.toDetails() = VodDetails(
+    plot = text("plot", "description"),
+    backdrop = text("backdrop_path", "backdrop"),
+    duration = formatRuntime(optString("duration_secs").toLongOrNull(), text("duration", "episode_run_time")),
+    year = text("releasedate", "releaseDate", "release_date", "year")?.take(4)?.takeIf { it.all(Char::isDigit) },
+    rating = formatRating(text("rating")),
+    genre = text("genre"),
+    cast = text("cast", "actors"),
+    director = text("director"),
+)
+
+// 6720 s -> "1h 52min"; "01:52:00" também; "45" (minutos de episódio) -> "45min".
+fun formatRuntime(seconds: Long?, text: String?): String? {
+    val secs = seconds?.takeIf { it > 0 } ?: text?.let { t ->
+        val parts = t.split(':').mapNotNull { it.trim().toLongOrNull() }
+        when {
+            parts.size == 3 -> parts[0] * 3600 + parts[1] * 60 + parts[2]
+            parts.size == 2 -> parts[0] * 3600 + parts[1] * 60
+            parts.size == 1 && ':' !in t -> parts[0] * 60
+            else -> null
+        }
+    } ?: return null
+    if (secs < 60) return null
+    val h = secs / 3600
+    val m = (secs % 3600) / 60
+    return if (h > 0) (if (m > 0) "${h}h ${m}min" else "${h}h") else "${m}min"
+}
+
 // "5.667" -> "5.7"; "8" continua "8".
 private fun formatRating(value: String?): String? {
     val number = value?.toDoubleOrNull()?.takeIf { it > 0 } ?: return null
@@ -213,6 +270,16 @@ private fun readFlatObject(reader: JsonReader): Map<String, String?> {
             JsonToken.STRING, JsonToken.NUMBER -> reader.nextString()
             JsonToken.BOOLEAN -> reader.nextBoolean().toString()
             JsonToken.NULL -> reader.nextNull().let { null }
+            // Arrays (ex.: backdrop_path): fica com o primeiro texto.
+            JsonToken.BEGIN_ARRAY -> {
+                var first: String? = null
+                reader.beginArray()
+                while (reader.hasNext()) {
+                    if (first == null && reader.peek() == JsonToken.STRING) first = reader.nextString().ifBlank { null } else reader.skipValue()
+                }
+                reader.endArray()
+                first
+            }
             else -> reader.skipValue().let { null }
         }
     }

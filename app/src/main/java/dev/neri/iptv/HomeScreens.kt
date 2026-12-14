@@ -69,224 +69,22 @@ import java.util.Locale
 private val dateFormat = SimpleDateFormat("dd/MM/yyyy", Locale.forLanguageTag("pt-BR"))
 private val dateTimeFormat = SimpleDateFormat("dd/MM 'às' HH:mm", Locale.forLanguageTag("pt-BR"))
 
-// Barra do topo das telas internas: "‹ Início", título e status.
+// Barra do topo das telas internas: "‹ Voltar", título e status.
 @Composable
 fun TopBar(vm: MainViewModel, title: String, subtitle: String? = null, showBack: Boolean = true, trailing: @Composable () -> Unit = {}) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 14.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 40.dp, vertical = 18.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        if (showBack) Pill(onClick = vm::goHome) { Text("‹  Início") }
+        TelvoLogo()
+        if (showBack) Pill(onClick = vm::back) { Text("‹  Voltar") }
         Column(Modifier.weight(1f)) {
             Text(title, style = T.Title.copy(fontSize = 20.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
             subtitle?.let { Text(it, style = T.Subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
         StatusLine(vm)
         trailing()
-    }
-}
-
-// ---------- Início ----------
-
-private val Accent = Color(0xFF3D5AFE)
-private val Ink = Color(0xFF0A0B10)
-private val clockFormat = SimpleDateFormat("HH:mm", Locale.forLanguageTag("pt-BR"))
-private val longDateFormat = SimpleDateFormat("EEEE, d 'de' MMMM", Locale.forLanguageTag("pt-BR"))
-
-// Fundo escuro com o brilho azul do lado direito.
-@Composable
-fun GlowBackground(content: @Composable () -> Unit) {
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(Ink)
-            .drawBehind {
-                drawRect(
-                    Brush.radialGradient(
-                        listOf(Accent.copy(alpha = 0.55f), Accent.copy(alpha = 0.16f), Color.Transparent),
-                        center = Offset(size.width * 0.92f, size.height * 0.72f),
-                        radius = size.width * 0.6f,
-                    ),
-                )
-            },
-    ) { content() }
-}
-
-@Composable
-fun HubScreen(vm: MainViewModel) {
-    val first = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
-        withFrameNanos { }
-        runCatching { first.requestFocus() }
-    }
-    GlowBackground {
-        Row(Modifier.fillMaxSize()) {
-            NavRail(vm, active = RailItem.HOME)
-            Column(Modifier.fillMaxSize().padding(end = 48.dp, top = 28.dp, bottom = 24.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(40.dp).background(Accent, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
-                        Text("▶", style = TextStyle(fontSize = 18.sp, color = Color.White))
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Text("Telvo", style = TextStyle(fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Color.White), modifier = Modifier.weight(1f))
-                    StatusLine(vm)
-                }
-                Spacer(Modifier.weight(1f))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.Bottom) {
-                        HubCard("TV ao vivo", "${vm.channels.size} canais", Icons.Filled.PlayArrow, "Ao vivo", Modifier.focusRequester(first)) {
-                            vm.openSection(Section.LIVE)
-                        }
-                        HubCard(
-                            "Séries", if (vm.seriesList.isEmpty()) "Temporadas e episódios" else "${vm.seriesList.size} séries",
-                            Icons.Filled.List, "Séries", enabled = vm.hasVod,
-                        ) { vm.openSection(Section.SERIES) }
-                        HubCard(
-                            "Filmes", if (vm.movies.isEmpty()) "Catálogo completo" else "${vm.movies.size} filmes",
-                            Icons.Filled.Star, "Filmes", enabled = vm.hasVod,
-                        ) { vm.openSection(Section.MOVIES) }
-                    }
-                    Spacer(Modifier.weight(1f))
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(clockFormat.format(Date(vm.now)), style = TextStyle(fontSize = 84.sp, fontWeight = FontWeight.Light, color = Color.White))
-                        Text(
-                            longDateFormat.format(Date(vm.now)).replaceFirstChar { it.uppercase() },
-                            style = TextStyle(fontSize = 14.sp, color = Color.White.copy(alpha = 0.7f)),
-                        )
-                    }
-                }
-                if (vm.recents.isNotEmpty()) {
-                    Spacer(Modifier.height(24.dp))
-                    Text("Continuar assistindo", style = T.ChannelName)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp), contentPadding = PaddingValues(vertical = 10.dp)) {
-                        items(vm.recents.take(20), key = { it.item.url }) { progress ->
-                            RecentCard(
-                                progress,
-                                onClick = { vm.openRecent(progress) },
-                                onLongClick = { vm.removeRecent(progress) },
-                                modifier = Modifier.width(110.dp),
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.weight(1f))
-            }
-        }
-    }
-}
-
-// Cartão alto de vidro: no foco cresce, acende o azul, mostra o selo e o traço embaixo.
-@Composable
-private fun HubCard(
-    title: String,
-    subtitle: String,
-    icon: ImageVector,
-    badge: String,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    onClick: () -> Unit,
-) {
-    var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(8.dp)
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Surface(
-            onClick = onClick,
-            enabled = enabled,
-            modifier = modifier
-                .size(width = if (focused) 210.dp else 172.dp, height = if (focused) 280.dp else 236.dp)
-                .onFocusChanged { focused = it.isFocused },
-            shape = ClickableSurfaceDefaults.shape(shape),
-            scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-            colors = ClickableSurfaceDefaults.colors(
-                containerColor = Color.White.copy(alpha = 0.06f),
-                focusedContainerColor = Color.Transparent,
-                disabledContainerColor = Color.White.copy(alpha = 0.03f),
-            ),
-            border = ClickableSurfaceDefaults.border(
-                border = Border(BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)), shape = shape),
-                focusedBorder = Border(BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)), shape = shape),
-            ),
-        ) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(
-                        if (focused) Brush.verticalGradient(listOf(Accent.copy(alpha = 0.8f), Color(0xFF1A2260), Color(0xFF121526)))
-                        else Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.08f), Color.Transparent)),
-                    ),
-            ) {
-                if (focused) {
-                    Text(
-                        badge,
-                        style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White),
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(12.dp)
-                            .background(Accent, RoundedCornerShape(8.dp))
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                    )
-                }
-                Column(Modifier.align(Alignment.BottomStart).padding(18.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Icon(icon, contentDescription = null, tint = Color.White.copy(alpha = if (enabled) 0.9f else 0.4f), modifier = Modifier.size(26.dp))
-                    Text(title, style = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(alpha = if (enabled) 1f else 0.4f)))
-                    Text(subtitle, style = TextStyle(fontSize = 12.sp, color = Color.White.copy(alpha = 0.55f)), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-        }
-        Spacer(Modifier.height(10.dp))
-        // Traço azul embaixo do cartão em foco.
-        Box(Modifier.size(width = 52.dp, height = 4.dp).background(if (focused) Accent else Color.Transparent, RoundedCornerShape(2.dp)))
-    }
-}
-
-enum class RailItem { SEARCH, HOME, TV, FAVORITES, SERIES, MOVIES, SETTINGS }
-
-// Barra de ícones redondos (menu principal), navegável pelo controle.
-@Composable
-fun NavRail(vm: MainViewModel, active: RailItem) {
-    Column(
-        Modifier.fillMaxHeight().width(96.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
-    ) {
-        val hasList = vm.current != null
-        RailButton(Icons.Filled.Home, active == RailItem.HOME, hasList) { vm.goHome() }
-        RailButton(Icons.Filled.PlayArrow, active == RailItem.TV, hasList) {
-            vm.applyFilter(LiveFilter.All)
-            vm.openSection(Section.LIVE)
-        }
-        RailButton(Icons.Filled.Favorite, active == RailItem.FAVORITES, hasList) {
-            vm.applyFilter(LiveFilter.Favorites)
-            vm.openSection(Section.LIVE)
-        }
-        RailButton(Icons.Filled.Settings, active == RailItem.SETTINGS, true) { vm.openSettings() }
-    }
-}
-
-@Composable
-private fun RailButton(icon: ImageVector, active: Boolean, enabled: Boolean, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = Modifier.size(48.dp),
-        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(8.dp)),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.15f),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (active) Accent else Color.White.copy(alpha = 0.07f),
-            contentColor = if (active) Color.White else C.Body,
-            focusedContainerColor = if (active) Accent else Color.White.copy(alpha = 0.2f),
-            focusedContentColor = Color.White,
-            disabledContainerColor = Color.White.copy(alpha = 0.03f),
-            disabledContentColor = C.Muted,
-        ),
-        border = ClickableSurfaceDefaults.border(
-            focusedBorder = Border(BorderStroke(2.dp, C.FocusRing), shape = RoundedCornerShape(8.dp)),
-        ),
-    ) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(22.dp))
-        }
     }
 }
 
@@ -300,11 +98,9 @@ fun SettingsScreen(vm: MainViewModel) {
         runCatching { first.requestFocus() }
     }
 
-    GlowBackground {
-    Row(Modifier.fillMaxSize()) {
-    NavRail(vm, active = RailItem.SETTINGS)
+    Box(Modifier.fillMaxSize().background(S.Bg)) {
     Column(Modifier.fillMaxSize()) {
-        TopBar(vm, "Configurações", "Suas listas IPTV", showBack = false) {
+        TopBar(vm, "Configurações", "Suas listas IPTV · perfil ${vm.profile.name}", showBack = vm.current != null) {
             Pill(onClick = vm::newPlaylist, active = true) { Text("+  Adicionar lista") }
         }
         Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 20.dp)) {
@@ -324,10 +120,36 @@ fun SettingsScreen(vm: MainViewModel) {
                 itemsIndexed(vm.playlists, key = { _, p -> p.id }) { i, p ->
                     PlaylistRow(vm, p, if (i == 0) Modifier.focusRequester(first) else Modifier)
                 }
+                item(key = "tmdb") { TmdbSection(vm) }
             }
         }
     }
     }
+}
+
+// Chave opcional do TMDB: liga o "Top 10 da semana" de verdade.
+@Composable
+private fun TmdbSection(vm: MainViewModel) {
+    var key by remember(vm.tmdbKey) { mutableStateOf(vm.tmdbKey) }
+    Column(Modifier.padding(top = 28.dp)) {
+        Text("TOP 10 DA SEMANA", style = T.Label)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "Com uma chave da API do TMDB (themoviedb.org), as fileiras Top 10 usam o que está em alta na semana. Sem a chave, o Top 10 usa a nota dos adicionados recentemente.",
+            style = T.Subtitle,
+            modifier = Modifier.width(720.dp),
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            TvTextField(
+                key, { key = it },
+                label = "Chave TMDB (opcional)",
+                placeholder = "Cole aqui a API key (v3)",
+                onDone = { vm.saveTmdbKey(key) },
+                modifier = Modifier.width(520.dp),
+            )
+            Pill(onClick = { vm.saveTmdbKey(key) }, active = true) { Text("Salvar chave") }
+        }
     }
 }
 
@@ -398,7 +220,7 @@ fun FormScreen(vm: MainViewModel, editing: Playlist?) {
     Column(
         Modifier
             .fillMaxSize()
-            .background(C.Shell)
+            .background(S.Bg)
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 96.dp, vertical = 36.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),

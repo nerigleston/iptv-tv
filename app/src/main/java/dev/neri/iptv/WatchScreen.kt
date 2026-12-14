@@ -47,6 +47,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -77,19 +78,6 @@ fun formatTime(millis: Long) = Instant.ofEpochMilli(millis).atZone(ZoneId.system
 private fun progress(p: Programme, now: Long) =
     ((now - p.start).toFloat() / (p.stop - p.start).coerceAtLeast(1)).coerceIn(0f, 1f)
 
-@Composable
-fun WatchScreen(vm: MainViewModel) {
-    val vod = vm.vodPlayback
-    val prompt = vm.resumePrompt
-    when {
-        prompt != null -> ResumeScreen(vm, prompt)
-        vod != null -> VodPlayerScreen(vm, vod)
-        vm.section == Section.LIVE -> LiveSection(vm)
-        vm.openSeries != null -> SeriesDetail(vm)
-        else -> VodBrowser(vm)
-    }
-}
-
 private enum class LivePanel { NONE, CHANNELS, GROUPS }
 
 /**
@@ -99,7 +87,7 @@ private enum class LivePanel { NONE, CHANNELS, GROUPS }
  */
 @OptIn(UnstableApi::class)
 @Composable
-private fun LiveSection(vm: MainViewModel) {
+fun LivePlayerScreen(vm: MainViewModel) {
     val playlist = vm.current ?: return
     val context = LocalContext.current
     val player = remember(playlist.id, playlist.userAgent) { TvPlayer(context, playlist.userAgent ?: USER_AGENT) }
@@ -113,8 +101,9 @@ private fun LiveSection(vm: MainViewModel) {
         onStopOrDispose { player.stop() }
     }
 
-    // Sem canal ainda, já abre a lista para escolher.
-    var panel by remember { mutableStateOf(if (vm.playing == null) LivePanel.CHANNELS else LivePanel.NONE) }
+    // Sidebar de canais (← ou "Canais") e o menu de ações do OK.
+    var sidebar by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
     var infoTick by remember { mutableIntStateOf(1) }
     var showInfo by remember { mutableStateOf(true) }
     fun info() {
@@ -126,14 +115,17 @@ private fun LiveSection(vm: MainViewModel) {
         showInfo = false
     }
     val videoFocus = remember { FocusRequester() }
-    LaunchedEffect(panel) {
-        if (panel == LivePanel.NONE) {
+    LaunchedEffect(sidebar, menu) {
+        if (!sidebar && !menu) {
             withFrameNanos { }
             runCatching { videoFocus.requestFocus() }
         }
     }
-    // Voltar com a lista aberta só fecha a lista.
-    BackHandler(enabled = panel != LivePanel.NONE) { panel = LivePanel.NONE }
+    // Voltar com a sidebar ou o menu aberto só fecha o que estiver aberto.
+    BackHandler(enabled = sidebar || menu) {
+        sidebar = false
+        menu = false
+    }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         Box(
@@ -145,16 +137,15 @@ private fun LiveSection(vm: MainViewModel) {
                     when (e.key) {
                         Key.DirectionUp, Key.ChannelUp -> { vm.zap(1); info(); true }
                         Key.DirectionDown, Key.ChannelDown -> { vm.zap(-1); info(); true }
-                        Key.DirectionLeft -> { panel = LivePanel.GROUPS; true }
+                        Key.DirectionLeft, Key.Menu -> { sidebar = true; true }
                         Key.DirectionRight, Key.Info -> { info(); true }
-                        Key.Menu -> { panel = LivePanel.CHANNELS; true }
                         Key.VolumeMute -> { player.toggleMute(); info(); true }
                         Key.MediaPlayPause, Key.MediaPause, Key.MediaPlay -> { player.togglePause(); info(); true }
                         Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
                             when {
                                 player.error != null -> player.retry()
                                 player.paused -> player.unpause()
-                                else -> panel = LivePanel.CHANNELS
+                                else -> menu = true
                             }
                             true
                         }
@@ -186,7 +177,7 @@ private fun LiveSection(vm: MainViewModel) {
             player.buffering -> "Carregando…"
             else -> null
         }
-        if (center != null && panel == LivePanel.NONE) {
+        if (center != null && !sidebar) {
             Text(
                 center,
                 style = T.Title.copy(fontSize = 20.sp, color = if (player.error != null) C.Live else C.Heading),
@@ -198,147 +189,170 @@ private fun LiveSection(vm: MainViewModel) {
             )
         }
 
-        if (channel != null && panel == LivePanel.NONE && (showInfo || player.paused || player.error != null)) {
-            InfoBanner(vm, player, channel, Modifier.align(Alignment.BottomCenter))
+        if (channel != null && !sidebar && (menu || showInfo || player.paused || player.error != null)) {
+            Column(Modifier.align(Alignment.BottomCenter)) {
+                if (menu) {
+                    PlayerActions(vm, player, channel) {
+                        menu = false
+                        sidebar = true
+                    }
+                }
+                InfoBanner(vm, player, channel, Modifier)
+            }
         }
 
-        if (panel != LivePanel.NONE) {
-            ChannelPanel(
-                vm = vm,
-                player = player,
-                startInGroups = panel == LivePanel.GROUPS,
-                onPicked = {
-                    panel = LivePanel.NONE
-                    info()
-                },
-                modifier = Modifier.align(Alignment.CenterStart),
-            )
+        androidx.compose.animation.AnimatedVisibility(
+            visible = sidebar,
+            enter = androidx.compose.animation.slideInHorizontally { -it } + androidx.compose.animation.fadeIn(),
+            exit = androidx.compose.animation.slideOutHorizontally { -it } + androidx.compose.animation.fadeOut(),
+            modifier = Modifier.align(Alignment.CenterStart),
+        ) {
+            ChannelSidebar(vm) { sidebar = false }
         }
     }
 }
 
-// ---------- Lista sobreposta: grupos + canais + atalhos ----------
+// ---------- Ações do OK e sidebar de canais ----------
 
+// Linha de ações por cima da faixa de informações: Canais, favorito, pausa e volume.
 @Composable
-private fun ChannelPanel(
-    vm: MainViewModel,
-    player: TvPlayer,
-    startInGroups: Boolean,
-    onPicked: () -> Unit,
-    modifier: Modifier,
-) {
-    val groupFocus = remember { FocusRequester() }
-    val channelFocus = remember { FocusRequester() }
-    val options = remember(vm.groups) {
-        listOf<Pair<LiveFilter, String>>(LiveFilter.All to "Todos os canais", LiveFilter.Favorites to "★  Favoritos") +
-            vm.groups.map { LiveFilter.Group(it) to it }
-    }
-    val list = remember(vm.filter, vm.query, vm.channels, vm.favorites) { vm.visibleChannels() }
-
+private fun PlayerActions(vm: MainViewModel, player: TvPlayer, channel: Channel, openChannels: () -> Unit) {
+    val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         withFrameNanos { }
-        runCatching { if (startInGroups || list.isEmpty()) groupFocus.requestFocus() else channelFocus.requestFocus() }
+        runCatching { focus.requestFocus() }
     }
-
     Row(
-        modifier
-            .fillMaxHeight()
-            .background(Brush.horizontalGradient(listOf(Color(0xF70D0F12), Color(0xEB0D0F12), Color(0xB30D0F12), Color.Transparent)))
-            .padding(start = 32.dp, top = 28.dp, bottom = 20.dp, end = 120.dp),
+        Modifier.fillMaxWidth().background(Color(0xE6000000)).padding(start = 48.dp, end = 48.dp, top = 24.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // Grupos: só passar o foco já mostra os canais do grupo.
-        Column(Modifier.width(250.dp)) {
-            Text("GRUPOS", style = T.Label, modifier = Modifier.padding(start = 12.dp, bottom = 8.dp))
-            val selected = options.indexOfFirst { it.first == vm.filter }.coerceAtLeast(0)
-            val state = rememberLazyListState(initialFirstVisibleItemIndex = (selected - 4).coerceAtLeast(0))
-            LazyColumn(state = state, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                itemsIndexed(options) { i, (f, label) ->
-                    val count = when (f) {
-                        LiveFilter.All -> vm.channels.size
-                        LiveFilter.Favorites -> vm.favoritesCount
-                        is LiveFilter.Group -> vm.groupSize(f.name)
-                    }
-                    TvRow(
-                        onClick = {
-                            vm.filter = f
-                            runCatching { channelFocus.requestFocus() }
-                        },
-                        selected = f == vm.filter,
-                        radius = 5,
-                        modifier = (if (i == selected) Modifier.focusRequester(groupFocus) else Modifier)
-                            .onFocusChanged { if (it.isFocused && f != vm.filter) vm.filter = f },
-                    ) {
-                        Row(Modifier.height(44.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(label, style = T.Row.copy(color = androidx.tv.material3.LocalContentColor.current), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                            Text("$count", style = T.Meta.copy(fontSize = 12.sp, color = C.Muted))
-                        }
-                    }
-                }
-            }
-        }
-        Spacer(Modifier.width(20.dp))
-        Column(Modifier.width(420.dp)) {
-            QuickActions(vm, player)
-            Spacer(Modifier.height(12.dp))
-            Text(
-                "${if (vm.query.isBlank()) vm.filterTitle.uppercase() else "BUSCA"} · ${list.size} CANAIS",
-                style = T.Label,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = 12.dp, bottom = 8.dp),
-            )
-            if (list.isEmpty()) {
-                Text(
-                    if (vm.filter == LiveFilter.Favorites && vm.query.isBlank()) "Nenhum favorito ainda.\nSegure OK num canal para favoritar." else "Nenhum canal encontrado.",
-                    style = T.Subtitle,
-                    modifier = Modifier.padding(12.dp),
-                )
-            } else {
-                val playingIndex = list.indexOfFirst { it.url == vm.playing?.url }
-                val target = playingIndex.coerceAtLeast(0)
-                val state = rememberLazyListState(initialFirstVisibleItemIndex = (target - 3).coerceAtLeast(0))
-                key(vm.filter, vm.query) {
-                    LazyColumn(state = state, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        itemsIndexed(list, key = { i, c -> "$i|${c.url}" }) { i, c ->
-                            ChannelItem(
-                                vm = vm,
-                                channel = c,
-                                number = i + 1,
-                                selected = i == playingIndex,
-                                onClick = {
-                                    vm.select(list, i)
-                                    onPicked()
-                                },
-                                modifier = if (i == target) Modifier.focusRequester(channelFocus) else Modifier,
-                            )
-                        }
-                    }
-                }
-            }
-        }
+        Pill(onClick = openChannels, active = true, modifier = Modifier.focusRequester(focus)) { Text("☰  Canais") }
+        val fav = channel.url in vm.favorites
+        Pill(onClick = { vm.toggleFavorite(channel) }, active = fav) { Text(if (fav) "★  Favorito" else "☆  Favoritar") }
+        Pill(onClick = { player.togglePause() }, active = player.paused) { Text(if (player.paused) "▶  Ao vivo" else "❚❚  Pausar") }
+        Pill(onClick = { player.changeVolume(-10) }) { Text("−") }
+        Pill(onClick = { player.toggleMute() }, active = player.muted) { Text(if (player.muted) "Mudo" else "${player.volume}%") }
+        Pill(onClick = { player.changeVolume(10) }) { Text("+") }
     }
 }
 
-// Atalhos no topo da lista: pausa, favorito, volume e busca.
+private sealed interface SideCat {
+    data object Favorites : SideCat
+    data object Games : SideCat
+    data object All : SideCat
+    data class Group(val name: String) : SideCat
+}
+
+/**
+ * Sidebar à esquerda por cima do vídeo (sem pausar), em dois níveis: categorias e canais.
+ * Abre na categoria do canal atual com o foco nele. OK troca na hora e a sidebar fica aberta;
+ * ← volta às categorias; ← nas categorias (ou Voltar) fecha; segurar OK favorita.
+ */
 @Composable
-private fun QuickActions(vm: MainViewModel, player: TvPlayer) {
-    val channel = vm.playing
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Pill(onClick = { player.togglePause() }, active = player.paused, enabled = channel != null) {
-                Text(if (player.paused) "▶  Ao vivo" else "❚❚  Pausar")
-            }
-            if (channel != null) {
-                val fav = channel.url in vm.favorites
-                Pill(onClick = { vm.toggleFavorite(channel) }, active = fav) { Text(if (fav) "★" else "☆") }
-            }
-            Pill(onClick = { player.changeVolume(-10) }) { Text("−") }
-            Pill(onClick = { player.toggleMute() }, active = player.muted) {
-                Text(if (player.muted) "Mudo" else "${player.volume}%")
-            }
-            Pill(onClick = { player.changeVolume(10) }) { Text("+") }
+private fun ChannelSidebar(vm: MainViewModel, close: () -> Unit) {
+    val playing = vm.playing
+    val games = remember(vm.matches) { vm.matches.map { it.channel }.distinctBy { it.url } }
+    var cat by remember {
+        mutableStateOf<SideCat>(playing?.group?.takeIf { vm.groupSize(it) > 0 }?.let { SideCat.Group(it) } ?: SideCat.All)
+    }
+    var level by remember { mutableIntStateOf(1) }
+    val numbers = remember(vm.channels) { vm.channels.withIndex().associate { it.value.url to it.index + 1 } }
+    fun channelsOf(c: SideCat): List<Channel> = when (c) {
+        SideCat.Favorites -> vm.channels.filter { it.url in vm.favorites }
+        SideCat.Games -> games
+        SideCat.All -> vm.channels
+        is SideCat.Group -> vm.channels.filter { it.group == c.name }
+    }
+    fun label(c: SideCat) = when (c) {
+        SideCat.Favorites -> "★  Favoritos"
+        SideCat.Games -> "⚽  Jogos de hoje"
+        SideCat.All -> "Todos os canais"
+        is SideCat.Group -> c.name
+    }
+    val cats = remember(vm.groups, games.isEmpty()) {
+        listOf<SideCat>(SideCat.Favorites) + (if (games.isNotEmpty()) listOf(SideCat.Games) else emptyList()) +
+            SideCat.All + vm.groups.map { SideCat.Group(it) }
+    }
+    val list = remember(cat, vm.channels, vm.favorites, games) { channelsOf(cat) }
+    val focus = remember { FocusRequester() }
+    val catIndex = cats.indexOf(cat).coerceAtLeast(0)
+    val chIndex = list.indexOfFirst { it.url == playing?.url }.coerceAtLeast(0)
+    LaunchedEffect(level, cat) {
+        repeat(10) {
+            withFrameNanos { }
+            if (runCatching { focus.requestFocus() }.isSuccess) return@LaunchedEffect
         }
-        TvTextField(vm.query, { vm.query = it }, placeholder = "Buscar canal", imeAction = ImeAction.Search)
+    }
+
+    Column(
+        Modifier
+            .fillMaxHeight()
+            .fillMaxWidth(0.4f)
+            .background(Brush.horizontalGradient(listOf(Color(0xF20A0C10), Color(0xE60A0C10))))
+            .onPreviewKeyEvent { e ->
+                if (e.type != KeyEventType.KeyDown || e.key != Key.DirectionLeft) return@onPreviewKeyEvent false
+                if (level == 1) level = 0 else close()
+                true
+            }
+            .padding(start = 28.dp, end = 20.dp, top = 24.dp, bottom = 16.dp),
+    ) {
+        Text(
+            if (level == 0) "CATEGORIAS" else "‹  ${label(cat).uppercase()} · ${list.size}",
+            style = T.Label.copy(color = S.Dim),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = 10.dp, bottom = 10.dp),
+        )
+        if (level == 0) {
+            val state = rememberLazyListState(initialFirstVisibleItemIndex = (catIndex - 4).coerceAtLeast(0))
+            LazyColumn(state = state, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                itemsIndexed(cats, key = { _, c -> c.toString() }) { i, c ->
+                    TvRow(
+                        onClick = {
+                            cat = c
+                            level = 1
+                        },
+                        selected = c == cat,
+                        radius = 6,
+                        modifier = (if (i == catIndex) Modifier.focusRequester(focus) else Modifier)
+                            .onPreviewKeyEvent { e ->
+                                if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionRight) {
+                                    cat = c
+                                    level = 1
+                                    true
+                                } else false
+                            },
+                    ) {
+                        Row(Modifier.height(44.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(label(c), style = T.Row.copy(color = androidx.tv.material3.LocalContentColor.current), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            Text("${channelsOf(c).size}", style = T.Meta.copy(fontSize = 12.sp, color = C.Muted))
+                        }
+                    }
+                }
+            }
+        } else if (list.isEmpty()) {
+            Text(
+                if (cat == SideCat.Favorites) "Nenhum favorito ainda.\nSegure OK num canal para favoritar." else "Nenhum canal aqui.",
+                style = T.Subtitle,
+                modifier = Modifier.padding(12.dp).focusRequester(focus).focusable(),
+            )
+        } else {
+            val state = rememberLazyListState(initialFirstVisibleItemIndex = (chIndex - 3).coerceAtLeast(0))
+            key(cat) {
+                LazyColumn(state = state, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    itemsIndexed(list, key = { i, c -> "$i|${c.url}" }) { i, c ->
+                        ChannelItem(
+                            vm = vm,
+                            channel = c,
+                            number = numbers[c.url] ?: (i + 1),
+                            selected = c.url == playing?.url,
+                            onClick = { vm.select(list, i) },
+                            modifier = if (i == chIndex) Modifier.focusRequester(focus) else Modifier,
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
