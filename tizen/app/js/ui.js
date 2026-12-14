@@ -5,10 +5,14 @@ var K = {
   LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, ENTER: 13, BACK: 10009, ESC: 27, BACKSPACE: 8,
   PLAYPAUSE: 10252, PLAY: 415, PAUSE: 19, STOP: 413, FF: 417, RW: 412,
   CH_UP: 427, CH_DOWN: 428, INFO: 457, RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406,
-  IME_DONE: 65376, IME_CANCEL: 65385
+  IME_DONE: 65376, IME_CANCEL: 65385, BACK_LG: 461, PAGE_UP: 33, PAGE_DOWN: 34
 };
 
+// Mesmo código roda na Samsung (Tizen), na LG (webOS) e no navegador.
+var PLATFORM = window.tizen ? 'tizen' : (/web0s|webos/i.test(navigator.userAgent) || window.PalmSystem ? 'webos' : 'browser');
+
 (function registerKeys() {
+  if (PLATFORM !== 'tizen') return;
   try {
     ['MediaPlayPause', 'MediaPlay', 'MediaPause', 'MediaStop', 'MediaFastForward', 'MediaRewind',
       'ChannelUp', 'ChannelDown', 'Info', 'ColorF0Red', 'ColorF1Green', 'ColorF2Yellow', 'ColorF3Blue']

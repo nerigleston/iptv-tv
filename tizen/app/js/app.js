@@ -33,6 +33,9 @@ function go(next, args) {
 
 document.addEventListener('keydown', function (e) {
   var k = e.keyCode;
+  if (k === K.BACK_LG) k = K.BACK;
+  else if (k === K.PAGE_UP) k = K.CH_UP;
+  else if (k === K.PAGE_DOWN) k = K.CH_DOWN;
   if (k === K.ESC || k === K.BACKSPACE) {
     if (document.activeElement && document.activeElement.tagName === 'INPUT') return;
     k = K.BACK;
@@ -46,7 +49,12 @@ document.addEventListener('visibilitychange', function () {
 
 setInterval(function () { S.now = Date.now(); if (screen && screen.tick) screen.tick(); }, 15000);
 
-function exitApp() { try { tizen.application.getCurrentApplication().exit(); } catch (e) { window.close(); } }
+function exitApp() {
+  Player.stop();
+  if (PLATFORM === 'tizen') { try { return tizen.application.getCurrentApplication().exit(); } catch (e) {} }
+  if (PLATFORM === 'webos' && window.webOS && webOS.platformBack) return webOS.platformBack();
+  window.close();
+}
 
 // ---------- Carregar lista ----------
 
@@ -209,7 +217,7 @@ var Home = {
     if (z === 'recents' && !S.recents.length) { Home.zone = z = 'cards'; Home.idx = i = 0; }
     root.innerHTML = '<div class="glow"></div>' + railHtml(0, z === 'rail' ? i : -1) +
       '<main class="hub">' +
-      '<header><div class="logo">▶</div><h1>Telvo</h1>' + statusHtml() + '</header>' +
+      '<header><img class="brand" src="logo.png" alt="Telvo">' + statusHtml() + '</header>' +
       '<div class="hubmid"><div class="cards">' + cards.map(function (c, n) {
         var f = z === 'cards' && n === i;
         return '<div class="cardwrap"><div class="hcard' + (f ? ' focus' : '') + (c.on ? '' : ' off') + '">' +
@@ -626,9 +634,13 @@ var AddPlaylist = {
     { id: 'user', label: 'Usuário (só Xtream)', ph: '' },
     { id: 'pass', label: 'Senha (só Xtream)', ph: '' }
   ],
-  mount: function () {
+  first: false,
+  mount: function (a) {
     AddPlaylist.idx = 0;
-    root.innerHTML = '<div class="glow"></div><header class="top"><div class="back">‹ Listas</div><h2>Adicionar lista</h2></header><form class="form" onsubmit="return false">' +
+    AddPlaylist.first = !!a.first;
+    root.innerHTML = '<div class="glow"></div><header class="top">' + (AddPlaylist.first ? '<div class="logo">▶</div><h2>Bem-vindo ao Telvo</h2>' : '<div class="back">‹ Listas</div><h2>Adicionar lista</h2>') + '</header>' +
+      '<p class="about">O Telvo é um player de IPTV: ele não vem com canais nem conteúdo. Adicione a lista M3U ou a conta Xtream que você recebeu do seu provedor.</p>' +
+      '<form class="form" onsubmit="return false">' +
       AddPlaylist.fields.map(function (f) {
         return '<label><span>' + f.label + '</span><input id="f_' + f.id + '" type="text" placeholder="' + esc(f.ph) + '" autocomplete="off"></label>';
       }).join('') + '<div class="btn" id="f_save">Salvar e carregar</div></form>';
@@ -666,7 +678,7 @@ var AddPlaylist = {
     if (k === K.UP) AddPlaylist.idx = Math.max(0, AddPlaylist.idx - 1);
     else if (k === K.DOWN) AddPlaylist.idx = Math.min(els.length - 1, AddPlaylist.idx + 1);
     else if (k === K.ENTER) { if (cur.tagName === 'INPUT') cur.focus(); else AddPlaylist.save(); }
-    else if (k === K.BACK) return go(Settings, {});
+    else if (k === K.BACK) return AddPlaylist.first && !Store.playlists().length ? exitApp() : go(Settings, {});
     AddPlaylist.draw();
   }
 };
@@ -686,6 +698,7 @@ var AddPlaylist = {
   var lastId = Store.lastPlaylistId(), p = null;
   lists.forEach(function (o) { if (o.id === lastId) p = o; });
   p = p || lists[0];
+  if (!p) return go(AddPlaylist, { first: true });
   go(Home, {});
-  if (p) loadPlaylist(p, false);
+  loadPlaylist(p, false);
 })();
