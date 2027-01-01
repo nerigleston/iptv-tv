@@ -59,14 +59,20 @@ chega aos botões e se Voltar funciona. Rode antes de publicar uma versão. Não
 
 - `FocoTest`: foco entre o menu do topo e o conteúdo de cada aba.
 - `AppTest`: demais telas, fileiras e players.
+- `UpdateTest`: aviso de versão nova, download e abertura da instalação.
 
 ## Publicar o APK (instalação pelo app Downloader na TV)
 
 ```bash
+# aumente versionCode e versionName em app/build.gradle.kts
+./docker-build.sh testDebugUnitTest
 ./docker-build.sh assembleRelease
-aws s3 cp saida-docker/app-release.apk s3://neri-tv/iptv.apk \
-  --profile default --content-type application/vnd.android.package-archive --cache-control no-cache
+./publicar.sh
 ```
+
+O `publicar.sh` grava a versão e o SHA-256 nos metadados do APK no S3. É por eles que o app (a partir da 2.1) descobre
+que há versão nova e mostra o botão **Atualizar** na tela de perfis e em Configurações. Um `aws s3 cp` sem esses
+metadados publica o arquivo, mas as TVs não ficam sabendo.
 
 Na TV, no Downloader: `telvo.nerifilho.com.br/iptv.apk`. O bucket só libera leitura desse arquivo.
 

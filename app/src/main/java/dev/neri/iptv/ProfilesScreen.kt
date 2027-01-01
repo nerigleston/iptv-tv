@@ -105,6 +105,11 @@ fun ProfilesScreen(vm: MainViewModel) {
                     HeroButton(onClick = vm::openSettings, style = HeroStyle.GLASS, modifier = Modifier.restorable(vm, "profiles:settings")) {
                         Text("⚙  Configurações")
                     }
+                    vm.update?.let {
+                        HeroButton(onClick = vm::installUpdate, style = HeroStyle.PRIMARY, modifier = Modifier.restorable(vm, "profiles:update")) {
+                            Text(updateLabel(it))
+                        }
+                    }
                 }
             }
             if (managing) {

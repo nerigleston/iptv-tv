@@ -200,6 +200,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         private set
     private val sessionSeed = System.currentTimeMillis()
 
+    // Versão nova do app
+    internal var updater = Updater(app)
+    private var updateJob: Job? = null
+    private var lastUpdateCheck = 0L
+    var update by mutableStateOf<UpdateState?>(null)
+        private set
+    val appVersion get() = updater.installedName
+
     // Busca
     var searchQuery by mutableStateOf("")
     var tmdbKey by mutableStateOf(store.tmdbKey)
@@ -586,6 +594,44 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             return out
         }
         SearchResults(pick(channels, normChannels, 40), pick(movies, normMovies, 60), pick(seriesList, normSeries, 60))
+    }
+
+    // ---------- Atualização do app ----------
+
+    // Procura versão nova ao abrir o app e, com ele aberto, no máximo a cada 6 horas. Sem internet, tenta na próxima.
+    fun checkUpdate() {
+        val elapsed = System.currentTimeMillis() - lastUpdateCheck
+        if (updateJob?.isActive == true || elapsed in 0 until 6 * 60 * 60_000L) return
+        updateJob = viewModelScope.launch {
+            try {
+                val info = withContext(Dispatchers.IO) { updater.check() }
+                lastUpdateCheck = System.currentTimeMillis()
+                update = info?.let { UpdateState.Available(it) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun installUpdate() {
+        val info = update?.info ?: return
+        if (updateJob?.isActive == true) return
+        update = UpdateState.Downloading(info, 0)
+        updateJob = viewModelScope.launch {
+            try {
+                val file = withContext(Dispatchers.IO) {
+                    updater.download(info) { update = UpdateState.Downloading(info, it) }
+                }
+                updater.install(file)
+                // Se a pessoa cancelar a instalação, o botão continua valendo (sem baixar de novo).
+                update = UpdateState.Available(info)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                update = UpdateState.Failed(info)
+            }
+        }
     }
 
     // ---------- Listas e configurações ----------

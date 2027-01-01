@@ -22,6 +22,11 @@ class MainActivity : ComponentActivity() {
         setContent { App(vm) }
     }
 
+    override fun onStart() {
+        super.onStart()
+        vm.checkUpdate()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIntent(intent)

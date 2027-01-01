@@ -88,6 +88,13 @@ fun TopBar(vm: MainViewModel, title: String, subtitle: String? = null, showBack:
     }
 }
 
+// Texto do botão de atualização (perfis e configurações).
+fun updateLabel(state: UpdateState) = when (state) {
+    is UpdateState.Available -> "⬆  Atualizar para a versão ${state.info.name}"
+    is UpdateState.Downloading -> "Baixando a versão ${state.info.name}… ${state.percent}%"
+    is UpdateState.Failed -> "Não consegui baixar. Tentar de novo"
+}
+
 // ---------- Configurações (listas) ----------
 
 @Composable
@@ -100,7 +107,8 @@ fun SettingsScreen(vm: MainViewModel) {
 
     Box(Modifier.fillMaxSize().background(S.Bg)) {
     Column(Modifier.fillMaxSize()) {
-        TopBar(vm, "Configurações", "Suas listas IPTV · perfil ${vm.profile.name}", showBack = vm.current != null) {
+        TopBar(vm, "Configurações", "Suas listas IPTV · perfil ${vm.profile.name} · versão ${vm.appVersion}", showBack = vm.current != null) {
+            vm.update?.let { Pill(onClick = vm::installUpdate, modifier = Modifier.restorable(vm, "settings:update")) { Text(updateLabel(it)) } }
             Pill(onClick = vm::newPlaylist, active = true) { Text("+  Adicionar lista") }
         }
         Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 20.dp)) {

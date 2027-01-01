@@ -11,8 +11,8 @@ android {
         applicationId = "dev.neri.iptv"
         minSdk = 26
         targetSdk = 37
-        versionCode = 3
-        versionName = "2.0.1"
+        versionCode = 4
+        versionName = "2.1"
     }
 
     buildTypes {
