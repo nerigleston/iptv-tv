@@ -51,12 +51,12 @@ As aspas simples em volta da URL são necessárias quando ela tem `&`.
 ## Publicar o APK (instalação pelo app Downloader na TV)
 
 ```bash
-./gradlew assembleRelease
-aws s3 cp /Volumes/AndroidDev/builds/iptv-tv/_app/outputs/apk/release/app-release.apk s3://neri-tv/iptv.apk \
+./docker-build.sh assembleRelease
+aws s3 cp saida-docker/app-release.apk s3://neri-tv/iptv.apk \
   --profile default --content-type application/vnd.android.package-archive --cache-control no-cache
 ```
 
-Na TV, no Downloader: `neri-tv.s3.amazonaws.com/iptv.apk`. O bucket só libera leitura desse arquivo.
+Na TV, no Downloader: `telvo.nerifilho.com.br/iptv.apk`. O bucket só libera leitura desse arquivo.
 
 O release é assinado com a chave de debug (`~/.android/debug.keystore`). Se ela mudar,
 a TV recusa a atualização e é preciso desinstalar o app antes (perdendo listas e recentes).
