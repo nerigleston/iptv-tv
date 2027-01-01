@@ -2,6 +2,7 @@
 # Build do APK dentro do Docker, para quando o volume AndroidDev não estiver montado.
 # SDK, cache do Gradle e saída do build ficam em volumes do Docker (só o 1º build baixa tudo).
 # Uso: ./docker-build.sh [tarefa]   (padrão: assembleDebug)
+# Testes: ./docker-build.sh testDebugUnitTest
 # O APK é copiado para ./saida-docker/.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -16,6 +17,7 @@ docker run --rm --platform linux/amd64 \
   -v "$PWD/saida-docker/local.properties":/src/local.properties:ro \
   -v iptv-android-sdk:/sdk \
   -v iptv-gradle-home:/gradle \
+  -v iptv-m2:/root/.m2 \
   -v iptv-build:/Volumes/AndroidDev/builds \
   -v "$HOME/.android/debug.keystore":/root/.android/debug.keystore:ro \
   -e GRADLE_USER_HOME=/gradle \

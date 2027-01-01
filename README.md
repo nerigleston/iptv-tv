@@ -48,6 +48,18 @@ As aspas simples em volta da URL são necessárias quando ela tem `&`.
 - **Filmes e séries:** OK pausa ou continua, ←/→ voltam ou avançam 10 s e CH+/CH− passam para o próximo episódio ou voltam ao anterior.
 - **Busca:** OK no campo abre o teclado; ↑/↓ saem do campo.
 
+## Testes
+
+```bash
+./docker-build.sh testDebugUnitTest
+```
+
+Simulam as teclas do controle em todas as telas (Robolectric, com canais e filmes de exemplo) e conferem se o foco
+chega aos botões e se Voltar funciona. Rode antes de publicar uma versão. Não testam a reprodução dos vídeos.
+
+- `FocoTest`: foco entre o menu do topo e o conteúdo de cada aba.
+- `AppTest`: demais telas, fileiras e players.
+
 ## Publicar o APK (instalação pelo app Downloader na TV)
 
 ```bash
