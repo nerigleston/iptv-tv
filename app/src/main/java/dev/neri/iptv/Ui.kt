@@ -456,6 +456,7 @@ fun <T> LazyListScope.contentRow(
     trailing: String? = null,
     spacing: Dp = 16.dp,
     seeAll: (@Composable () -> Unit)? = null,
+    focus: FocusRequester? = null,
     itemKey: (T) -> Any,
     item: @Composable (Int, T) -> Unit,
 ) {
@@ -465,6 +466,7 @@ fun <T> LazyListScope.contentRow(
             RowTitle(title, trailing, seeAll = seeAll != null)
             TvRowSpec {
                 LazyRow(
+                    modifier = if (focus != null) Modifier.focusRequester(focus) else Modifier,
                     contentPadding = PaddingValues(start = 48.dp, end = 48.dp, top = 16.dp, bottom = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(spacing),
                 ) {

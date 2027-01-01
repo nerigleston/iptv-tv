@@ -3,6 +3,7 @@ package dev.neri.iptv
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,12 +42,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -69,6 +76,8 @@ import kotlinx.coroutines.delay
 fun MainShell(vm: MainViewModel, holder: SaveableStateHolder) {
     val first = remember { FocusRequester() }
     val menuActive = remember { FocusRequester() }
+    // Primeira fileira do Início enquanto o hero ainda não carregou.
+    val firstRow = remember { FocusRequester() }
     var hasFocus by remember { mutableStateOf(false) }
 
     // Foco inicial e plano B: se nenhum card pegou o foco pendente, vai para o primeiro
@@ -90,7 +99,7 @@ fun MainShell(vm: MainViewModel, holder: SaveableStateHolder) {
         LaunchedEffect(vm.tab) { vm.menuHidden = false }
         holder.SaveableStateProvider("tab:${vm.tab.name}") { TvListSpec {
             when (vm.tab) {
-                Tab.HOME -> HomeTab(vm, first)
+                Tab.HOME -> HomeTab(vm, first, firstRow)
                 Tab.LIVE -> LiveTab(vm, first)
                 Tab.MOVIES -> VodTab(vm, isSeries = false, first)
                 Tab.SERIES -> VodTab(vm, isSeries = true, first)
@@ -98,24 +107,39 @@ fun MainShell(vm: MainViewModel, holder: SaveableStateHolder) {
                 Tab.SEARCH -> SearchTab(vm, first)
             }
         } }
-        TopMenu(vm, menuActive, Modifier.align(Alignment.TopCenter))
+        TopMenu(vm, menuActive, Modifier.align(Alignment.TopCenter)) {
+            first.requestFocus(FocusDirection.Down) || firstRow.requestFocus(FocusDirection.Down)
+        }
     }
 }
 
 @Composable
-private fun TopMenu(vm: MainViewModel, menuActive: FocusRequester, modifier: Modifier) {
+private fun TopMenu(vm: MainViewModel, menuActive: FocusRequester, modifier: Modifier, enterContent: () -> Boolean) {
     // Some quando a aba rola para baixo; volta no topo ou se o foco subir até ele.
     var menuFocus by remember { mutableStateOf(false) }
     val alpha by androidx.compose.animation.core.animateFloatAsState(if (vm.menuHidden && !menuFocus) 0f else 1f, label = "menu")
     Row(
         modifier
             .onFocusChanged { menuFocus = it.hasFocus }
+            // O conteúdo começa atrás do menu (mesmo topo), então a busca de foco do Compose não o
+            // considera "abaixo" e o ↓ ficava preso aqui. Por isso o ↓ leva o foco direto para a aba.
+            .onPreviewKeyEvent { it.key == Key.DirectionDown && it.type == KeyEventType.KeyDown && enterContent() }
             .alpha(alpha)
             .fillMaxWidth()
             .height(68.dp)
             .background(Brush.verticalGradient(listOf(S.Bg.copy(alpha = 0.92f), S.Bg.copy(alpha = 0.55f), Color.Transparent)))
             .padding(horizontal = 40.dp)
-            .focusRestorer(menuActive),
+            // ↑ vindo do conteúdo entra na aba aberta; ← e → no fim de uma fileira não pulam para o menu.
+            .focusProperties {
+                onEnter = {
+                    when (requestedFocusDirection) {
+                        FocusDirection.Up -> menuActive.requestFocus()
+                        FocusDirection.Left, FocusDirection.Right -> cancelFocusChange()
+                        else -> Unit
+                    }
+                }
+            }
+            .focusGroup(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         TelvoLogo()
@@ -238,7 +262,7 @@ private fun homeHero(vm: MainViewModel): List<VodItem> {
 }
 
 @Composable
-private fun HomeTab(vm: MainViewModel, first: FocusRequester) {
+private fun HomeTab(vm: MainViewModel, first: FocusRequester, firstRow: FocusRequester) {
     val heroItems = goodHero(vm, vm.heroHome.ifEmpty { remember(vm.movies, vm.seriesList) { homeHero(vm) } })
     val numbers = remember(vm.channels) { vm.channels.withIndex().associate { it.value.url to it.index + 1 } }
     val liveNow = remember(vm.channels, vm.favorites) { vm.liveNow() }
@@ -261,13 +285,17 @@ private fun HomeTab(vm: MainViewModel, first: FocusRequester) {
                 ChipsBar(vm, "home", highlights = true, onAll = { vm.openPicker(listOf(Kind.MOVIE, Kind.SERIES)) }, onHighlights = {}, chips = chips)
             }
         }
-        contentRow("jogos", "Jogos de hoje", vm.matches, itemKey = { "${it.channel.url}|${it.start}" }) { _, m ->
+        // Sem hero, o ↓ do menu entra na primeira destas fileiras que tiver itens.
+        val rowFocus = listOf("jogos" to vm.matches, "recentes" to vm.recents, "aovivo" to liveNow)
+            .firstOrNull { heroItems.isEmpty() && it.second.isNotEmpty() }?.first
+        fun focusFor(key: String) = firstRow.takeIf { rowFocus == key }
+        contentRow("jogos", "Jogos de hoje", vm.matches, focus = focusFor("jogos"), itemKey = { "${it.channel.url}|${it.start}" }) { _, m ->
             MatchCard(vm, m, "home:match:${m.channel.url}|${m.start}")
         }
-        contentRow("recentes", "Continuar assistindo", vm.recents.take(20), itemKey = { it.item.url }) { _, p ->
+        contentRow("recentes", "Continuar assistindo", vm.recents.take(20), focus = focusFor("recentes"), itemKey = { it.item.url }) { _, p ->
             RecentCard(vm, p, "home:recent:${p.item.url}")
         }
-        contentRow("aovivo", "Ao vivo agora", liveNow, itemKey = { it.url }) { _, c ->
+        contentRow("aovivo", "Ao vivo agora", liveNow, focus = focusFor("aovivo"), itemKey = { it.url }) { _, c ->
             ChannelCard(vm, c, numbers[c.url] ?: 0, "home:live:${c.url}") { vm.watchChannel(c) }
         }
         rankedRow(vm, "top-m", vm.topMovies, isSeries = false, prefix = "home")
